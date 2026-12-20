@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Paddock Tracer</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+:root{
+  --ink:#16211b; --ink2:#243229; --line:#3a4a40; --text:#f2f5ef; --mute:#a9b6ac;
+  --yellow:#ffd400; --cyan:#00e5ff; --red:#ff5a36;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:var(--ink);color:var(--text);font:16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overscroll-behavior:none}
+#map{position:fixed;inset:0;background:#0d1410}
+button,input,select{font:inherit;color:inherit}
+button{border:0;border-radius:12px;padding:0 16px;height:48px;background:var(--ink2);color:var(--text);font-weight:600;cursor:pointer;touch-action:manipulation}
+button:active{filter:brightness(1.25)}
+button.pri{background:var(--yellow);color:#111}
+button.danger{background:#4a1f17;color:#ffb4a3}
+button.sq{width:48px;padding:0;font-size:20px}
+input,select{width:100%;height:48px;border-radius:12px;border:1px solid var(--line);background:#0f1812;padding:0 14px;font-size:16px}
+input:focus,select:focus,button:focus-visible{outline:3px solid var(--cyan);outline-offset:1px}
+
+#top{position:fixed;left:0;right:0;top:0;z-index:1100;display:flex;gap:8px;padding:calc(env(safe-area-inset-top,0px) + 8px) 8px 8px;background:linear-gradient(var(--ink) 70%,rgba(22,33,27,0))}
+#top input{flex:1;min-width:0}
+.bar{position:fixed;left:0;right:0;bottom:0;z-index:1100;padding:10px 10px calc(env(safe-area-inset-bottom,0px) + 10px);background:var(--ink);border-top:1px solid var(--line)}
+.bar .row{display:flex;gap:8px}
+.bar .row button{flex:1}
+#barMain .row button.big{flex:3;height:56px;font-size:18px}
+#tInfo{font-weight:600;margin:0 2px 8px}
+#tHelp{color:var(--mute);font-weight:400}
+
+.sheet,.panel{position:fixed;left:0;right:0;bottom:0;z-index:1200;background:var(--ink);border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding:16px 14px calc(env(safe-area-inset-bottom,0px) + 14px);max-height:75vh;overflow:auto;box-shadow:0 -10px 30px rgba(0,0,0,.45)}
+.sheet h3,.panel h3{margin:0 0 4px;font-size:19px}
+.sub{color:var(--mute);margin-bottom:12px}
+label{display:block;margin:0 0 10px;color:var(--mute);font-size:14px}
+label input,label select{margin-top:5px;color:var(--text)}
+.sheet .row,.panel .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.sheet .row button,.panel .row button{flex:1 1 40%}
+.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.item{display:flex;align-items:center;justify-content:space-between;width:100%;height:56px;margin-bottom:6px;text-align:left;background:var(--ink2)}
+.item b{font-size:18px}
+.item span{color:var(--mute);font-weight:400}
+
+#hint{position:fixed;z-index:1000;left:16px;right:16px;top:50%;transform:translateY(-50%);text-align:center;background:rgba(22,33,27,.88);border-radius:16px;padding:16px;pointer-events:none}
+#hint b{display:block;font-size:18px;margin-bottom:4px}
+#toast{position:fixed;z-index:1400;left:50%;top:calc(env(safe-area-inset-top,0px) + 70px);transform:translateX(-50%);background:#fff;color:#111;border-radius:12px;padding:10px 16px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.4);max-width:90vw}
+
+.vtx{background:transparent}
+.vtx i{display:block;width:18px;height:18px;margin:5px;border-radius:50%;background:#fff;border:4px solid #00b8d4;box-shadow:0 1px 5px rgba(0,0,0,.6)}
+.vtx.sel i{background:var(--red);border-color:#fff;transform:scale(1.35)}
+.lbl{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff;font-weight:800;font-size:15px;line-height:1.05;text-shadow:0 0 3px #000,0 0 3px #000,0 0 6px #000;pointer-events:none}
+.lbl small{font-weight:600;font-size:11px;margin-top:2px}
+.leaflet-control-attribution{font-size:9px!important;margin-bottom:0!important}
+.leaflet-bottom{bottom:78px}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="top">
+  <input id="q" type="search" placeholder="Search for the farm or a town" enterkeyhint="search" autocomplete="off">
+  <button class="sq" id="bGo" aria-label="Search">🔍</button>
+  <button class="sq" id="bLoc" aria-label="Find me">◎</button>
+  <button class="sq" id="bLayer" aria-label="Switch map">🗺</button>
+  <button class="sq" id="bMenu" aria-label="Menu">⋮</button>
+</div>
+
+<div id="hint">
+  <b>Find the farm, then trace</b>
+  Search above or tap ◎ to jump to where you are. Then tap <i>Trace paddock</i> and tap each corner.
+</div>
+
+<div id="barMain" class="bar">
+  <div class="row">
+    <button class="pri big" id="bTrace">＋ Trace paddock</button>
+    <button id="bList">☰ Paddocks (<span id="cnt">0</span>)</button>
+  </div>
+</div>
+
+<div id="barTrace" class="bar" hidden>
+  <div id="tInfo"></div>
+  <div class="row">
+    <button id="bDelPt">Delete point</button>
+    <button id="bCancel">Cancel</button>
+    <button class="pri" id="bDone">Done ✓</button>
+  </div>
+</div>
+
+<div id="sheet" class="sheet" hidden>
+  <h3 id="sheetTitle">Paddock</h3>
+  <div class="sub" id="sInfo"></div>
+  <label>Paddock code<input id="fCode" placeholder="e.g. M7" autocapitalize="characters" autocomplete="off"></label>
+  <label>Nickname (optional)<input id="fNick" placeholder="e.g. Top Flat" autocomplete="off"></label>
+  <div class="row">
+    <button class="pri" id="sSave">Save</button>
+    <button id="sEdit">Edit shape</button>
+    <button class="danger" id="sDel">Delete</button>
+    <button id="sClose">Close</button>
+  </div>
+</div>
+
+<div id="listPanel" class="panel" hidden>
+  <div class="head"><h3 id="listTitle">Paddocks</h3><button class="sq" id="listX" aria-label="Close">✕</button></div>
+  <div id="listBody"></div>
+</div>
+
+<div id="menuPanel" class="panel" hidden>
+  <div class="head"><h3>Farm and files</h3><button class="sq" id="menuX" aria-label="Close">✕</button></div>
+  <label>Farm<select id="farmSel"></select></label>
+  <label>Farm name<input id="farmName" autocomplete="off"></label>
+  <div class="row">
+    <button id="bNewFarm">New farm</button>
+    <button id="bDelFarm" class="danger">Delete farm</button>
+  </div>
+  <div class="sub" style="margin-top:14px">Take your paddocks with you as a GeoJSON file (opens in QGIS, Google Earth, most mapping tools).</div>
+  <div class="row">
+    <button class="pri" id="bExport">Download file</button>
+    <button id="bCopy">Copy as text</button>
+    <button id="bImport">Import file</button>
+  </div>
+  <input type="file" id="file" accept=".geojson,.json,application/json,application/geo+json" hidden>
+</div>
+
+<div id="toast" hidden></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+(function(){
+'use strict';
+var $ = function(id){return document.getElementById(id);};
+var KEY = 'paddockTracer.v1';
+var state;
+
+function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
+function esc(s){var d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML;}
+function load(){
+  try{state=JSON.parse(localStorage.getItem(KEY));}catch(e){state=null;}
+  if(!state||!state.farms||!state.farms.length){state={cur:0,farms:[{id:uid(),name:'My farm',paddocks:[]}]};}
+  if(state.cur>=state.farms.length)state.cur=0;
+}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){toast('Couldn’t save on this device');}}
+function farm(){return state.farms[state.cur];}
+function getP(id){return farm().paddocks.filter(function(p){return p.id===id;})[0];}
+
+var tmr;
+function toast(msg){var t=$('toast');t.textContent=msg;t.hidden=false;clearTimeout(tmr);tmr=setTimeout(function(){t.hidden=true;},2400);}
+
+/* ---------- geometry ---------- */
+function areaHa(pts){
+  if(pts.length<3)return 0;
+  var lat0=pts.reduce(function(s,p){return s+p[0];},0)/pts.length;
+  var kx=111320*Math.cos(lat0*Math.PI/180), ky=110540;
+  var o=pts[0], a=0;
+  for(var i=0;i<pts.length;i++){
+    var p=pts[i], q=pts[(i+1)%pts.length];
+    var px=(p[1]-o[1])*kx, py=(p[0]-o[0])*ky, qx=(q[1]-o[1])*kx, qy=(q[0]-o[0])*ky;
+    a+=px*qy-qx*py;
+  }
+  return Math.abs(a)/2/10000;
+}
+function centroid(pts){
+  var o=pts[0], A=0, cx=0, cy=0;
+  for(var i=0;i<pts.length;i++){
+    var p=pts[i], q=pts[(i+1)%pts.length];
+    var px=p[1]-o[1], py=p[0]-o[0], qx=q[1]-o[1], qy=q[0]-o[0];
+    var c=px*qy-qx*py; A+=c; cx+=(px+qx)*c; cy+=(py+qy)*c;
+  }
+  if(Math.abs(A)<1e-14){
+    return [pts.reduce(function(s,p){return s+p[0];},0)/pts.length, pts.reduce(function(s,p){return s+p[1];},0)/pts.length];
+  }
+  A*=0.5;
+  return [o[0]+cy/(6*A), o[1]+cx/(6*A)];
+}
+
+/* ---------- map ---------- */
+var map=L.map('map',{zoomControl:false,attributionControl:true,tap:true,zoomSnap:0.5,maxZoom:21}).setView([-40.9,174.5],6);
+var sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxNativeZoom:18,maxZoom:21,attribution:'Imagery © Esri'});
+var street=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxNativeZoom:19,maxZoom:21,attribution:'© OpenStreetMap'});
+sat.addTo(map);
+var savedLayer=L.layerGroup().addTo(map);
+var traceLayer=L.layerGroup().addTo(map);
+var ses=null, prev=null, markers=[], openId=null, sheetMode=null, me=null;
+
+function fitFarm(){
+  var all=[]; farm().paddocks.forEach(function(p){p.pts.forEach(function(q){all.push(q);});});
+  if(all.length)map.fitBounds(L.latLngBounds(all),{padding:[40,40],maxZoom:18});
+}
+
+function renderSaved(){
+  savedLayer.clearLayers();
+  farm().paddocks.forEach(function(p){
+    if(ses&&ses.id===p.id)return;
+    var poly=L.polygon(p.pts,{color:'#fff',weight:2,fillColor:'#ffd400',fillOpacity:0.22}).addTo(savedLayer);
+    poly.on('click',function(e){
+      if(ses)return;
+      L.DomEvent.stopPropagation(e);
+      openPaddock(p.id);
+    });
+    var c=centroid(p.pts);
+    L.marker(c,{interactive:false,keyboard:false,icon:L.divIcon({className:'lbl',html:esc(p.code)+(p.nick?'<small>'+esc(p.nick)+'</small>':''),iconSize:[100,36],iconAnchor:[50,18]})}).addTo(savedLayer);
+  });
+  $('cnt').textContent=farm().paddocks.length;
+  setUI();
+}
+
+/* ---------- tracing ---------- */
+function startTrace(p){
+  closeSheet();closePanels();
+  ses={id:p?p.id:null,pts:p?p.pts.map(function(q){return q.slice();}):[],sel:-1};
+  renderSaved();
+  drawSes(true);
+  if(p){var b=L.latLngBounds(ses.pts);map.fitBounds(b,{padding:[50,120],maxZoom:19});}
+}
+function drawSes(rebuild){
+  if(!prev){prev=L.polygon([],{color:'#00e5ff',weight:3,fillColor:'#00e5ff',fillOpacity:0.18}).addTo(traceLayer);}
+  prev.setLatLngs(ses.pts);
+  if(rebuild){
+    markers.forEach(function(m){traceLayer.removeLayer(m);});
+    markers=ses.pts.map(function(pt,i){
+      var m=L.marker(pt,{draggable:true,keyboard:false,icon:L.divIcon({className:'vtx'+(i===ses.sel?' sel':''),html:'<i></i>',iconSize:[28,28],iconAnchor:[14,14]})}).addTo(traceLayer);
+      m.on('drag',function(){var ll=m.getLatLng();ses.pts[i]=[ll.lat,ll.lng];prev.setLatLngs(ses.pts);info();});
+      m.on('click',function(){ses.sel=(ses.sel===i?-1:i);drawSes(true);});
+      return m;
+    });
+  }
+  info();
+}
+function info(){
+  if(!ses)return;
+  var n=ses.pts.length;
+  var t=n+(n===1?' corner':' corners')+' · '+areaHa(ses.pts).toFixed(1)+' ha';
+  var help=n===0?'Tap the map to place the first corner':(n<3?'Keep tapping around the edge':(ses.id?'Drag a corner to move it, tap the map to add one':'Drag corners to adjust, then tap Done'));
+  $('tInfo').innerHTML=esc(t)+'<br><span id="tHelp">'+esc(help)+'</span>';
+}
+function insertNearest(ll){
+  var p=map.latLngToLayerPoint(ll), best=0, bd=Infinity, n=ses.pts.length;
+  for(var i=0;i<n;i++){
+    var a=map.latLngToLayerPoint(ses.pts[i]), b=map.latLngToLayerPoint(ses.pts[(i+1)%n]);
+    var d=L.LineUtil.pointToSegmentDistance(p,a,b);
+    if(d<bd){bd=d;best=i;}
+  }
+  ses.pts.splice(best+1,0,[ll.lat,ll.lng]);
+  ses.sel=best+1;
+}
+map.on('click',function(e){
+  if(!ses)return;
+  if(ses.id&&ses.pts.length>=3){insertNearest(e.latlng);}
+  else{ses.pts.push([e.latlng.lat,e.latlng.lng]);ses.sel=-1;}
+  drawSes(true);
+});
+function endTrace(){
+  traceLayer.clearLayers();prev=null;markers=[];ses=null;
+}
+$('bTrace').onclick=function(){startTrace(null);};
+$('bDelPt').onclick=function(){
+  if(!ses||!ses.pts.length)return;
+  var i=ses.sel>=0?ses.sel:ses.pts.length-1;
+  ses.pts.splice(i,1);ses.sel=-1;drawSes(true);
+};
+$('bCancel').onclick=function(){
+  if(ses&&ses.pts.length>=3&&!ses.id&&!confirm('Throw away this outline?'))return;
+  endTrace();renderSaved();
+};
+$('bDone').onclick=function(){
+  if(!ses)return;
+  if(ses.pts.length<3){toast('Tap at least 3 corners');return;}
+  showSheet('finish',ses.id?getP(ses.id):null,ses.pts);
+};
+
+/* ---------- sheet ---------- */
+function showSheet(mode,p,pts){
+  closePanels();
+  sheetMode=mode;openId=p?p.id:null;
+  $('fCode').value=p?p.code:'';
+  $('fNick').value=p?(p.nick||''):'';
+  $('sInfo').textContent=areaHa(pts).toFixed(1)+' ha · '+pts.length+' corners';
+  $('sheetTitle').textContent=mode==='finish'?(p?'Save changes':'Name this paddock'):'Paddock';
+  $('sEdit').hidden=(mode==='finish');
+  $('sDel').hidden=(mode==='finish');
+  $('sClose').textContent=(mode==='finish')?'Back':'Close';
+  $('sheet').hidden=false;
+  if(mode==='finish'&&!p)setTimeout(function(){$('fCode').focus();},60);
+}
+function closeSheet(){$('sheet').hidden=true;sheetMode=null;}
+function openPaddock(id){
+  var p=getP(id);if(!p)return;
+  showSheet('existing',p,p.pts);
+}
+$('sSave').onclick=function(){
+  var code=$('fCode').value.trim();
+  if(!code){toast('Enter a paddock code');return;}
+  var nick=$('fNick').value.trim();
+  if(sheetMode==='finish'){
+    if(ses.id){var p=getP(ses.id);p.pts=ses.pts;p.code=code;p.nick=nick;}
+    else{farm().paddocks.push({id:uid(),code:code,nick:nick,pts:ses.pts});}
+    endTrace();
+  }else{
+    var q=getP(openId);if(q){q.code=code;q.nick=nick;}
+  }
+  save();closeSheet();renderSaved();toast('Saved');
+};
+$('sEdit').onclick=function(){var p=getP(openId);if(p)startTrace(p);};
+$('sDel').onclick=function(){
+  var p=getP(openId);if(!p)return;
+  if(!confirm('Delete paddock '+p.code+'?'))return;
+  farm().paddocks=farm().paddocks.filter(function(x){return x.id!==openId;});
+  save();closeSheet();renderSaved();
+};
+$('sClose').onclick=closeSheet;
+
+/* ---------- list + menu panels ---------- */
+function closePanels(){$('listPanel').hidden=true;$('menuPanel').hidden=true;}
+function openList(){
+  closeSheet();$('menuPanel').hidden=true;
+  var ps=farm().paddocks.slice().sort(function(a,b){return a.code.localeCompare(b.code,undefined,{numeric:true});});
+  var total=ps.reduce(function(s,p){return s+areaHa(p.pts);},0);
+  $('listTitle').textContent=ps.length?('Paddocks · '+total.toFixed(0)+' ha total'):'No paddocks yet';
+  var body=$('listBody');body.innerHTML='';
+  ps.forEach(function(p){
+    var b=document.createElement('button');b.className='item';
+    b.innerHTML='<b>'+esc(p.code)+(p.nick?' <span>'+esc(p.nick)+'</span>':'')+'</b><span>'+areaHa(p.pts).toFixed(1)+' ha</span>';
+    b.onclick=function(){
+      closePanels();
+      map.fitBounds(L.latLngBounds(p.pts),{padding:[60,200],maxZoom:19});
+      openPaddock(p.id);
+    };
+    body.appendChild(b);
+  });
+  $('listPanel').hidden=false;
+}
+$('bList').onclick=openList;
+$('listX').onclick=closePanels;
+
+function fillFarms(){
+  var s=$('farmSel');s.innerHTML='';
+  state.farms.forEach(function(f,i){var o=document.createElement('option');o.value=i;o.textContent=f.name;s.appendChild(o);});
+  s.value=state.cur;
+  $('farmName').value=farm().name;
+}
+$('bMenu').onclick=function(){closeSheet();$('listPanel').hidden=true;fillFarms();$('menuPanel').hidden=false;};
+$('menuX').onclick=closePanels;
+$('farmSel').onchange=function(){
+  if(ses){toast('Finish tracing first');fillFarms();return;}
+  state.cur=+$('farmSel').value;save();fillFarms();renderSaved();fitFarm();
+};
+$('farmName').onchange=function(){farm().name=$('farmName').value.trim()||'My farm';save();fillFarms();};
+$('bNewFarm').onclick=function(){
+  if(ses){toast('Finish tracing first');return;}
+  var n=prompt('Name of the new farm');if(!n||!n.trim())return;
+  state.farms.push({id:uid(),name:n.trim(),paddocks:[]});state.cur=state.farms.length-1;
+  save();fillFarms();renderSaved();closePanels();
+};
+$('bDelFarm').onclick=function(){
+  if(ses){toast('Finish tracing first');return;}
+  if(!confirm('Delete “'+farm().name+'” and all its paddocks?'))return;
+  state.farms.splice(state.cur,1);
+  if(!state.farms.length)state.farms.push({id:uid(),name:'My farm',paddocks:[]});
+  state.cur=0;save();fillFarms();renderSaved();fitFarm();
+};
+
+/* ---------- export / import ---------- */
+function toGeo(){
+  return {type:'FeatureCollection',name:farm().name,features:farm().paddocks.map(function(p){
+    var ring=p.pts.map(function(q){return [+q[1].toFixed(7),+q[0].toFixed(7)];});
+    ring.push(ring[0]);
+    return {type:'Feature',properties:{code:p.code,nickname:p.nick||'',hectares:+areaHa(p.pts).toFixed(2)},geometry:{type:'Polygon',coordinates:[ring]}};
+  })};
+}
+$('bExport').onclick=function(){
+  if(!farm().paddocks.length){toast('Nothing to download yet');return;}
+  var blob=new Blob([JSON.stringify(toGeo(),null,1)],{type:'application/geo+json'});
+  var a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=(farm().name||'farm').replace(/[^\w-]+/g,'-')+'-paddocks.geojson';
+  document.body.appendChild(a);a.click();a.remove();
+};
+$('bCopy').onclick=function(){
+  if(!farm().paddocks.length){toast('Nothing to copy yet');return;}
+  var txt=JSON.stringify(toGeo(),null,1);
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(function(){toast('Copied');},function(){toast('Couldn’t copy');});
+  }else{toast('Copy isn’t available here, use Download');}
+};
+$('bImport').onclick=function(){$('file').click();};
+$('file').onchange=function(e){
+  var f=e.target.files[0];if(!f)return;
+  var r=new FileReader();
+  r.onload=function(){
+    try{
+      var g=JSON.parse(r.result),n=0;
+      (g.features||[]).forEach(function(ft){
+        var geom=ft.geometry;if(!geom)return;
+        var polys=geom.type==='Polygon'?[geom.coordinates]:(geom.type==='MultiPolygon'?geom.coordinates:[]);
+        polys.forEach(function(poly){
+          var ring=poly[0].map(function(c){return [c[1],c[0]];});
+          if(ring.length>1&&ring[0][0]===ring[ring.length-1][0]&&ring[0][1]===ring[ring.length-1][1])ring.pop();
+          if(ring.length<3)return;
+          var pr=ft.properties||{};
+          farm().paddocks.push({id:uid(),code:String(pr.code||pr.name||pr.Name||('P'+(farm().paddocks.length+1))),nick:pr.nickname||'',pts:ring});
+          n++;
+        });
+      });
+      save();renderSaved();fitFarm();closePanels();toast('Imported '+n+' paddocks');
+    }catch(err){toast('Couldn’t read that file');}
+  };
+  r.readAsText(f);e.target.value='';
+};
+
+/* ---------- search, locate, basemap ---------- */
+function search(){
+  var q=$('q').value.trim();if(!q)return;
+  $('q').blur();
+  fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q))
+    .then(function(r){return r.json();})
+    .then(function(j){
+      if(!j.length){toast('Nothing found, try a nearby town');return;}
+      var b=j[0].boundingbox.map(Number);
+      map.fitBounds([[b[0],b[2]],[b[1],b[3]]],{maxZoom:17});
+    })
+    .catch(function(){toast('Search failed, check your signal');});
+}
+$('bGo').onclick=search;
+$('q').addEventListener('keydown',function(e){if(e.key==='Enter')search();});
+$('bLoc').onclick=function(){map.locate({setView:true,maxZoom:18,enableHighAccuracy:true});};
+map.on('locationfound',function(e){
+  if(me)me.setLatLng(e.latlng);
+  else me=L.circleMarker(e.latlng,{radius:8,color:'#fff',weight:3,fillColor:'#2979ff',fillOpacity:1,interactive:false}).addTo(map);
+});
+map.on('locationerror',function(){toast('Couldn’t get your location. Check location is allowed for this site.');});
+$('bLayer').onclick=function(){
+  if(map.hasLayer(sat)){map.removeLayer(sat);street.addTo(map);}
+  else{map.removeLayer(street);sat.addTo(map);}
+};
+
+/* ---------- UI state ---------- */
+function setUI(){
+  $('barMain').hidden=!!ses;
+  $('barTrace').hidden=!ses;
+  $('hint').hidden=!!ses||farm().paddocks.length>0;
+}
+$('hint').hidden=false;
+
+load();
+renderSaved();
+fitFarm();
+if('serviceWorker' in navigator){/* no offline cache, tiles need signal anyway */}
+})();
+</script>
+</body>
+</html>
