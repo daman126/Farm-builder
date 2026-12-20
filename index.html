@@ -30,9 +30,12 @@ input:focus,select:focus,button:focus-visible{outline:3px solid var(--cyan);outl
 .bar{position:fixed;left:0;right:0;bottom:0;z-index:1100;padding:10px 10px calc(env(safe-area-inset-bottom,0px) + 10px);background:var(--ink);border-top:1px solid var(--line)}
 .bar .row{display:flex;gap:8px}
 .bar .row button{flex:1}
-#barMain .row button.big{flex:3;height:56px;font-size:18px}
-#tInfo{font-weight:600;margin:0 2px 8px}
-#tHelp{color:var(--mute);font-weight:400}
+#barMain .row button{height:56px}
+#barMain .row button.big{flex:2;font-size:17px}
+#bWalk{flex:2}
+#bList{flex:1}
+#tInfo,#wInfo{font-weight:600;margin:0 2px 8px}
+#tHelp,#wHelp{color:var(--mute);font-weight:400}
 
 .sheet,.panel{position:fixed;left:0;right:0;bottom:0;z-index:1200;background:var(--ink);border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding:16px 14px calc(env(safe-area-inset-bottom,0px) + 14px);max-height:75vh;overflow:auto;box-shadow:0 -10px 30px rgba(0,0,0,.45)}
 .sheet h3,.panel h3{margin:0 0 4px;font-size:19px}
@@ -72,13 +75,14 @@ label input,label select{margin-top:5px;color:var(--text)}
 
 <div id="hint">
   <b>Find the farm, then trace</b>
-  Search above or tap ◎ to jump to where you are. Then tap <i>Trace paddock</i> and tap each corner.
+  Search above or tap ◎ to jump to where you are. Then tap <i>Trace</i> and tap each corner, or tap <i>Walk fence</i> and record it with your phone’s GPS.
 </div>
 
 <div id="barMain" class="bar">
   <div class="row">
-    <button class="pri big" id="bTrace">＋ Trace paddock</button>
-    <button id="bList">☰ Paddocks (<span id="cnt">0</span>)</button>
+    <button class="pri big" id="bTrace">＋ Trace</button>
+    <button id="bWalk">🚜 Walk fence</button>
+    <button id="bList" aria-label="Paddocks">☰ <span id="cnt">0</span></button>
   </div>
 </div>
 
@@ -88,6 +92,15 @@ label input,label select{margin-top:5px;color:var(--text)}
     <button id="bDelPt">Delete point</button>
     <button id="bCancel">Cancel</button>
     <button class="pri" id="bDone">Done ✓</button>
+  </div>
+</div>
+
+<div id="barWalk" class="bar" hidden>
+  <div id="wInfo"></div>
+  <div class="row">
+    <button id="bWPause">Pause</button>
+    <button id="bWCancel">Cancel</button>
+    <button class="pri" id="bWDone">Finish ✓</button>
   </div>
 </div>
 
@@ -207,6 +220,7 @@ setBase(linz||sat);
 var savedLayer=L.layerGroup().addTo(map);
 var traceLayer=L.layerGroup().addTo(map);
 var ses=null, prev=null, markers=[], openId=null, sheetMode=null, me=null;
+var walk=null, walkLayer=L.layerGroup().addTo(map), wl=null;
 
 function fitFarm(){
   var all=[]; farm().paddocks.forEach(function(p){p.pts.forEach(function(q){all.push(q);});});
@@ -219,7 +233,7 @@ function renderSaved(){
     if(ses&&ses.id===p.id)return;
     var poly=L.polygon(p.pts,{color:'#fff',weight:2,fillColor:'#ffd400',fillOpacity:0.22}).addTo(savedLayer);
     poly.on('click',function(e){
-      if(ses)return;
+      if(ses||walk)return;
       L.DomEvent.stopPropagation(e);
       openPaddock(p.id);
     });
@@ -237,6 +251,13 @@ function startTrace(p){
   renderSaved();
   drawSes(true);
   if(p){var b=L.latLngBounds(ses.pts);map.fitBounds(b,{padding:[50,120],maxZoom:19});}
+}
+function startTraceFromPts(pts){
+  closeSheet();closePanels();
+  ses={id:null,pts:pts,sel:-1};
+  renderSaved();
+  drawSes(true);
+  map.fitBounds(L.latLngBounds(pts),{padding:[50,160],maxZoom:19});
 }
 function drawSes(rebuild){
   if(!prev){prev=L.polygon([],{color:'#00e5ff',weight:3,fillColor:'#00e5ff',fillOpacity:0.18}).addTo(traceLayer);}
@@ -368,18 +389,18 @@ function fillFarms(){
 $('bMenu').onclick=function(){closeSheet();$('listPanel').hidden=true;fillFarms();$('menuPanel').hidden=false;};
 $('menuX').onclick=closePanels;
 $('farmSel').onchange=function(){
-  if(ses){toast('Finish tracing first');fillFarms();return;}
+  if(ses||walk){toast('Finish tracing first');fillFarms();return;}
   state.cur=+$('farmSel').value;save();fillFarms();renderSaved();fitFarm();
 };
 $('farmName').onchange=function(){farm().name=$('farmName').value.trim()||'My farm';save();fillFarms();};
 $('bNewFarm').onclick=function(){
-  if(ses){toast('Finish tracing first');return;}
+  if(ses||walk){toast('Finish tracing first');return;}
   var n=prompt('Name of the new farm');if(!n||!n.trim())return;
   state.farms.push({id:uid(),name:n.trim(),paddocks:[]});state.cur=state.farms.length-1;
   save();fillFarms();renderSaved();closePanels();
 };
 $('bDelFarm').onclick=function(){
-  if(ses){toast('Finish tracing first');return;}
+  if(ses||walk){toast('Finish tracing first');return;}
   if(!confirm('Delete “'+farm().name+'” and all its paddocks?'))return;
   state.farms.splice(state.cur,1);
   if(!state.farms.length)state.farms.push({id:uid(),name:'My farm',paddocks:[]});
@@ -449,10 +470,11 @@ function search(){
 $('bGo').onclick=search;
 $('q').addEventListener('keydown',function(e){if(e.key==='Enter')search();});
 $('bLoc').onclick=function(){map.locate({setView:true,maxZoom:18,enableHighAccuracy:true});};
-map.on('locationfound',function(e){
-  if(me)me.setLatLng(e.latlng);
-  else me=L.circleMarker(e.latlng,{radius:8,color:'#fff',weight:3,fillColor:'#2979ff',fillOpacity:1,interactive:false}).addTo(map);
-});
+function showMe(ll){
+  if(me)me.setLatLng(ll);
+  else me=L.circleMarker(ll,{radius:8,color:'#fff',weight:3,fillColor:'#2979ff',fillOpacity:1,interactive:false}).addTo(map);
+}
+map.on('locationfound',function(e){showMe(e.latlng);});
 map.on('locationerror',function(){toast('Couldn’t get your location. Check location is allowed for this site.');});
 $('bLayer').onclick=function(){
   var order=[linz,sat,street].filter(Boolean);
@@ -473,11 +495,109 @@ $('bKeyDel').onclick=function(){
   $('linzKey').value='';toast('Key removed');
 };
 
+/* ---------- walk the fence (GPS) ---------- */
+function lockScreen(){
+  try{if(navigator.wakeLock){navigator.wakeLock.request('screen').then(function(l){wl=l;}).catch(function(){});}}catch(e){}
+}
+function unlockScreen(){try{if(wl){wl.release();wl=null;}}catch(e){}}
+document.addEventListener('visibilitychange',function(){if(walk&&document.visibilityState==='visible')lockScreen();});
+
+function segDist(p,a,b){
+  var dx=b[0]-a[0], dy=b[1]-a[1], l=dx*dx+dy*dy;
+  if(!l)return Math.sqrt(Math.pow(p[0]-a[0],2)+Math.pow(p[1]-a[1],2));
+  var t=((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l; t=Math.max(0,Math.min(1,t));
+  return Math.sqrt(Math.pow(p[0]-a[0]-t*dx,2)+Math.pow(p[1]-a[1]-t*dy,2));
+}
+function simplify(pts,tol){
+  if(pts.length<4)return pts.slice();
+  var o=pts[0], kx=111320*Math.cos(o[0]*Math.PI/180), ky=110540;
+  var P=pts.map(function(p){return [(p[1]-o[1])*kx,(p[0]-o[0])*ky];});
+  var keep=P.map(function(){return false;});
+  keep[0]=true;keep[P.length-1]=true;
+  var stack=[[0,P.length-1]];
+  while(stack.length){
+    var s=stack.pop(), a=s[0], b=s[1], md=0, mi=-1;
+    for(var i=a+1;i<b;i++){var d=segDist(P[i],P[a],P[b]);if(d>md){md=d;mi=i;}}
+    if(md>tol&&mi>-1){keep[mi]=true;stack.push([a,mi]);stack.push([mi,b]);}
+  }
+  return pts.filter(function(_,i){return keep[i];});
+}
+function winfo(){
+  if(!walk)return;
+  var n=walk.pts.length, t, help;
+  if(walk.acc==null){t='Finding your location…';help='Allow location if your phone asks';}
+  else{
+    t=walk.paused?'Paused':(walk.acc>20?'Waiting for a better signal (±'+Math.round(walk.acc)+' m)':'Recording');
+    t+=' · '+n+' points · '+Math.round(walk.dist)+' m';
+    if(n>=3)t+=' · '+areaHa(walk.pts).toFixed(1)+' ha';
+    help='Follow the fence line, then tap Finish back where you started';
+  }
+  $('wInfo').innerHTML=esc(t)+'<br><span id="wHelp">'+esc(help)+'</span>';
+}
+function stopWatch(){
+  if(walk&&walk.id!=null)navigator.geolocation.clearWatch(walk.id);
+  unlockScreen();walkLayer.clearLayers();
+}
+function onPos(pos){
+  if(!walk)return;
+  var c=pos.coords, ll=[c.latitude,c.longitude], here=L.latLng(ll);
+  walk.acc=c.accuracy;
+  showMe(here);
+  if(!walk.got){walk.got=true;map.setView(here,Math.max(map.getZoom(),18));}
+  else if(!map.getBounds().pad(-0.25).contains(here)){map.panTo(here);}
+  if(!walk.paused&&c.accuracy<=20){
+    var last=walk.pts[walk.pts.length-1];
+    if(!last){walk.pts.push(ll);}
+    else{
+      var d=L.latLng(last).distanceTo(here);
+      if(d>=4){walk.pts.push(ll);walk.dist+=d;walk.line.setLatLngs(walk.pts);}
+    }
+  }
+  winfo();
+}
+function onPosErr(err){
+  if(err&&err.code===1){
+    stopWatch();walk=null;setUI();
+    toast('Location is blocked. Allow it for this site in your browser settings.');
+  }
+}
+function startWalk(){
+  if(!navigator.geolocation){toast('This browser can’t share your location');return;}
+  closeSheet();closePanels();
+  walk={pts:[],dist:0,paused:false,acc:null,got:false,id:null,line:L.polyline([],{color:'#ff5a36',weight:5}).addTo(walkLayer)};
+  $('bWPause').textContent='Pause';
+  walk.id=navigator.geolocation.watchPosition(onPos,onPosErr,{enableHighAccuracy:true,maximumAge:0,timeout:20000});
+  lockScreen();setUI();winfo();
+}
+$('bWalk').onclick=startWalk;
+$('bWPause').onclick=function(){
+  if(!walk)return;
+  walk.paused=!walk.paused;
+  $('bWPause').textContent=walk.paused?'Resume':'Pause';
+  winfo();
+};
+$('bWCancel').onclick=function(){
+  if(walk&&walk.pts.length>=8&&!confirm('Throw away this recording?'))return;
+  stopWatch();walk=null;setUI();
+};
+$('bWDone').onclick=function(){
+  if(!walk)return;
+  var pts=walk.pts.slice();
+  if(pts.length<8){toast('Not enough recorded yet, keep going around the fence');return;}
+  stopWatch();walk=null;
+  if(pts.length>3&&L.latLng(pts[0]).distanceTo(L.latLng(pts[pts.length-1]))<6)pts.pop();
+  var s=simplify(pts,2.5);
+  if(s.length<3)s=pts;
+  startTraceFromPts(s);
+  toast('Recorded. Drag corners to tidy up, then tap Done.');
+};
+
 /* ---------- UI state ---------- */
 function setUI(){
-  $('barMain').hidden=!!ses;
+  $('barMain').hidden=!!ses||!!walk;
   $('barTrace').hidden=!ses;
-  $('hint').hidden=!!ses||farm().paddocks.length>0;
+  $('barWalk').hidden=!walk;
+  $('hint').hidden=!!ses||!!walk||farm().paddocks.length>0;
 }
 $('hint').hidden=false;
 
