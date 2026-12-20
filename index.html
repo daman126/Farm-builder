@@ -117,6 +117,13 @@ label input,label select{margin-top:5px;color:var(--text)}
     <button id="bNewFarm">New farm</button>
     <button id="bDelFarm" class="danger">Delete farm</button>
   </div>
+  <div class="sub" style="margin-top:14px">Newer aerial photos for NZ farms (free). Get a key from LINZ, then paste the key or the whole tile link here.</div>
+  <label>LINZ key<input id="linzKey" placeholder="Paste key or tile link" autocomplete="off" autocapitalize="off"></label>
+  <div class="row">
+    <button class="pri" id="bKeySave">Use NZ imagery</button>
+    <button id="bKeyGet">Get a key</button>
+    <button id="bKeyDel" class="danger">Remove key</button>
+  </div>
   <div class="sub" style="margin-top:14px">Take your paddocks with you as a GeoJSON file (opens in QGIS, Google Earth, most mapping tools).</div>
   <div class="row">
     <button class="pri" id="bExport">Download file</button>
@@ -181,7 +188,22 @@ function centroid(pts){
 var map=L.map('map',{zoomControl:false,attributionControl:true,tap:true,zoomSnap:0.5,maxZoom:21}).setView([-40.9,174.5],6);
 var sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxNativeZoom:18,maxZoom:21,attribution:'Imagery © Esri'});
 var street=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxNativeZoom:19,maxZoom:21,attribution:'© OpenStreetMap'});
-sat.addTo(map);
+var KEYK='paddockTracer.linzKey';
+function getKey(){try{return localStorage.getItem(KEYK)||'';}catch(e){return '';}}
+function parseKey(v){v=(v||'').trim();var m=v.match(/[?&]api=([^&#\s]+)/);return m?m[1]:v;}
+function makeLinz(){
+  var k=getKey();if(!k)return null;
+  var l=L.tileLayer('https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/{z}/{x}/{y}.webp?api='+encodeURIComponent(k),{maxNativeZoom:20,maxZoom:21,attribution:'Sourced from LINZ. CC BY 4.0'});
+  var warned=false;
+  l.on('tileerror',function(){if(!warned){warned=true;toast('NZ imagery isn’t loading. The key may have expired, get a new one from basemaps.linz.govt.nz');}});
+  return l;
+}
+var linz=makeLinz(), base=null;
+function setBase(b){
+  [linz,sat,street].forEach(function(l){if(l&&map.hasLayer(l))map.removeLayer(l);});
+  base=b;b.addTo(map);b.bringToBack();
+}
+setBase(linz||sat);
 var savedLayer=L.layerGroup().addTo(map);
 var traceLayer=L.layerGroup().addTo(map);
 var ses=null, prev=null, markers=[], openId=null, sheetMode=null, me=null;
@@ -341,6 +363,7 @@ function fillFarms(){
   state.farms.forEach(function(f,i){var o=document.createElement('option');o.value=i;o.textContent=f.name;s.appendChild(o);});
   s.value=state.cur;
   $('farmName').value=farm().name;
+  $('linzKey').value=getKey();
 }
 $('bMenu').onclick=function(){closeSheet();$('listPanel').hidden=true;fillFarms();$('menuPanel').hidden=false;};
 $('menuX').onclick=closePanels;
@@ -432,8 +455,22 @@ map.on('locationfound',function(e){
 });
 map.on('locationerror',function(){toast('Couldn’t get your location. Check location is allowed for this site.');});
 $('bLayer').onclick=function(){
-  if(map.hasLayer(sat)){map.removeLayer(sat);street.addTo(map);}
-  else{map.removeLayer(street);sat.addTo(map);}
+  var order=[linz,sat,street].filter(Boolean);
+  setBase(order[(order.indexOf(base)+1)%order.length]);
+  toast(base===linz?'NZ aerial (LINZ)':(base===sat?'Esri satellite':'Street map'));
+};
+$('bKeySave').onclick=function(){
+  var k=parseKey($('linzKey').value);
+  if(!k){toast('Paste your LINZ key first');return;}
+  try{localStorage.setItem(KEYK,k);}catch(e){toast('Couldn’t save the key on this device');return;}
+  linz=makeLinz();setBase(linz);closePanels();toast('Using NZ aerial imagery');
+};
+$('bKeyGet').onclick=function(){window.open('https://basemaps.linz.govt.nz','_blank');};
+$('bKeyDel').onclick=function(){
+  try{localStorage.removeItem(KEYK);}catch(e){}
+  var was=(base===linz);linz=null;
+  if(was)setBase(sat);
+  $('linzKey').value='';toast('Key removed');
 };
 
 /* ---------- UI state ---------- */
@@ -447,7 +484,6 @@ $('hint').hidden=false;
 load();
 renderSaved();
 fitFarm();
-if('serviceWorker' in navigator){/* no offline cache, tiles need signal anyway */}
 })();
 </script>
 </body>
